@@ -1,0 +1,539 @@
+swagger: '2.0'
+info:
+  title: Alfresco Content Services REST API
+  version: '1'
+  description: |
+    **Live Reindexing API**
+
+    Provides on-demand, asynchronous reindexing of a targeted scope in Search Enterprise
+    (database ID range, transaction commit time range, or a folder subtree) without running the
+    batch reindexing application, without changing node metadata and without creating audit entries.
+
+    **Machine-to-machine only.** This API is served by the Live Reindexing service, not by the
+    Alfresco repository. The only intended caller is the Alfresco repository. Access requires
+    mutual TLS (a client certificate trusted by the service); a missing or untrusted certificate
+    is rejected during the TLS handshake, so no HTTP 401 is returned. Swagger 2.0 cannot express
+    mutual TLS, so no securityDefinitions are declared. "Try it out" does not work from the API Explorer.
+
+    Requests are kept in memory and processed one at a time, oldest first. Queued requests and
+    request history are lost when the service restarts.
+basePath: /alfresco/api/-default-/private/reindexing/versions/1
+consumes:
+  - application/json
+produces:
+  - application/json
+tags:
+  - name: reindex-requests
+    description: Submit, inspect and cancel live reindex requests
+parameters:
+  reindexRequestIdParam:
+    name: requestId
+    in: path
+    description: The identifier of a reindex request, as returned when it was submitted.
+    required: true
+    type: string
+  includeFinishedParam:
+    name: includeFinished
+    in: query
+    description: |
+      If **true**, the list also contains finished requests (COMPLETED, FAILED, CANCELLED) that are
+      still retained. Finished requests are kept for a limited time and number, and are lost on restart.
+    required: false
+    type: boolean
+    default: false
+paths:
+  '/reindex-requests':
+    post:
+      x-alfresco-since: 27.x
+      tags:
+        - reindex-requests
+      summary: Submit a reindex request
+      description: |
+        **Note:** This endpoint is available in Search Enterprise X.Y and newer versions.
+
+        Validates the scope and queues a reindex request. The request is processed asynchronously,
+        one at a time, oldest first. The response is returned immediately with status QUEUED and a
+        Location header pointing to the request. Every call creates a new request, even for a scope
+        that is already queued. A request that fails validation is never queued.
+      operationId: createReindexRequest
+      parameters:
+        - in: body
+          name: reindexRequestBodyCreate
+          description: The reindex request to submit.
+          required: true
+          schema:
+            $ref: '#/definitions/ReindexRequestBodyCreate'
+      consumes:
+        - application/json
+      produces:
+        - application/json
+      responses:
+        '202':
+          description: Accepted. The request is queued.
+          headers:
+            Location:
+              type: string
+              description: URL of the created request
+          schema:
+            $ref: '#/definitions/ReindexRequestEntry'
+        '400':
+          description: |
+            Invalid request: missing or malformed JSON, wrong JSON types, unknown field, unknown **type** or
+            date without an offset
+            (errorKey INVALID_REQUEST_BODY); or missing, negative or inverted range values, blank **folderNodeId**,
+            or scope fields of another type (errorKey INVALID_SCOPE)
+        '403':
+          description: |
+            The client certificate is valid but not authorised to use this API (errorKey CLIENT_NOT_AUTHORISED).
+            Only if an authorisation rule is configured.
+        '404':
+          description: |
+            **folderNodeId** does not exist (errorKey FOLDER_NOT_FOUND)
+        '413':
+          description: The request body is too large (errorKey PAYLOAD_TOO_LARGE)
+        '415':
+          description: The request body is not JSON (errorKey UNSUPPORTED_MEDIA_TYPE)
+        '503':
+          description: |
+            The queue is full (errorKey QUEUE_FULL, with a Retry-After header) or the service is shutting
+            down (errorKey QUEUE_STOPPED). Retry later.
+          headers:
+            Retry-After:
+              type: integer
+              description: Seconds to wait
+        default:
+          description: Unexpected error (errorKey INTERNAL_ERROR)
+          schema:
+            $ref: '#/definitions/Error'
+    get:
+      x-alfresco-since: 27.x
+      tags:
+        - reindex-requests
+      summary: List reindex requests (inspect the queue)
+      description: |
+        **Note:** This endpoint is available in Search Enterprise X.Y and newer versions.
+
+        Lists the request being processed and the queued requests, in processing order: the RUNNING
+        request first, then QUEUED requests oldest first (list position is queue position). With
+        **includeFinished**, finished requests follow, most recently finished first.
+
+        The list is not paged: the response always contains every matching request as one consistent
+        snapshot. The pagination object contains only **count**, **hasMoreItems** (always false) and
+        **totalItems** (equal to **count**). **skipCount** and **maxItems** are not supported as query
+        parameters; if sent, they are ignored. The size is bounded by the queue capacity plus the retained finished requests.
+      operationId: listReindexRequests
+      produces:
+        - application/json
+      parameters:
+        - $ref: '#/parameters/includeFinishedParam'
+      responses:
+        '200':
+          description: Successful response
+          schema:
+            $ref: '#/definitions/ReindexRequestPaging'
+        '400':
+          description: |
+            Invalid parameter: value of **includeFinished** is invalid (errorKey INVALID_PARAMETER)
+        '403':
+          description: |
+            The client certificate is valid but not authorised to use this API (errorKey CLIENT_NOT_AUTHORISED).
+            Only if an authorisation rule is configured.
+        default:
+          description: Unexpected error (errorKey INTERNAL_ERROR)
+          schema:
+            $ref: '#/definitions/Error'
+  '/reindex-requests/{requestId}':
+    get:
+      x-alfresco-since: 27.x
+      tags:
+        - reindex-requests
+      summary: Get a reindex request
+      description: |
+        **Note:** This endpoint is available in Search Enterprise X.Y and newer versions.
+
+        Gets the current state of a reindex request. While the request is RUNNING, **progress** contains
+        live counts. Finished requests are retained for a limited time and number; after that, and after
+        a service restart, the request is unknown.
+      operationId: getReindexRequest
+      produces:
+        - application/json
+      parameters:
+        - $ref: '#/parameters/reindexRequestIdParam'
+      responses:
+        '200':
+          description: Successful response
+          schema:
+            $ref: '#/definitions/ReindexRequestEntry'
+        '403':
+          description: |
+            The client certificate is valid but not authorised to use this API (errorKey CLIENT_NOT_AUTHORISED).
+            Only if an authorisation rule is configured.
+        '404':
+          description: |
+            **requestId** is unknown, no longer retained, or was lost on restart (errorKey REQUEST_NOT_FOUND)
+        default:
+          description: Unexpected error (errorKey INTERNAL_ERROR)
+          schema:
+            $ref: '#/definitions/Error'
+    delete:
+      x-alfresco-since: 27.x
+      tags:
+        - reindex-requests
+      summary: Cancel a queued reindex request
+      description: |
+        **Note:** This endpoint is available in Search Enterprise X.Y and newer versions.
+
+        Cancels a request that is still QUEUED; it will never run and its status becomes CANCELLED
+        (it remains visible until it is no longer retained). Cancelling an already CANCELLED request
+        succeeds again. Requests that are RUNNING, COMPLETED or FAILED cannot be cancelled.
+        Cancellation and the start of processing are atomic: if the request starts first, 409 is
+        returned and the request keeps running.
+      operationId: cancelReindexRequest
+      parameters:
+        - $ref: '#/parameters/reindexRequestIdParam'
+      produces:
+        - application/json
+      responses:
+        '204':
+          description: Successful response
+        '403':
+          description: |
+            The client certificate is valid but not authorised to use this API (errorKey CLIENT_NOT_AUTHORISED).
+            Only if an authorisation rule is configured.
+        '404':
+          description: |
+            **requestId** is unknown, no longer retained, or was lost on restart (errorKey REQUEST_NOT_FOUND)
+        '409':
+          description: |
+            The request is RUNNING, COMPLETED or FAILED and cannot be cancelled (errorKey REQUEST_NOT_CANCELLABLE)
+        default:
+          description: Unexpected error (errorKey INTERNAL_ERROR)
+          schema:
+            $ref: '#/definitions/Error'
+definitions:
+  Error:
+    type: object
+    required:
+      - error
+    properties:
+      error:
+        type: object
+        required:
+          - statusCode
+          - briefSummary
+          - stackTrace
+          - descriptionURL
+        properties:
+          errorKey:
+            type: string
+          statusCode:
+            type: integer
+            format: int32
+          briefSummary:
+            type: string
+          stackTrace:
+            type: string
+          descriptionURL:
+            type: string
+          logId:
+            type: string
+  Pagination:
+    type: object
+    properties:
+      count:
+        type: integer
+        format: int64
+        description: |
+          The number of objects in the entries array.
+      hasMoreItems:
+        type: boolean
+        description: |
+          A boolean value which is **true** if there are more entities in the collection
+          beyond those in this response. A true value means a request with a larger value
+          for the **skipCount** or the **maxItems** parameter will return more entities.
+      totalItems:
+        type: integer
+        format: int64
+        description: |
+          An integer describing the total number of entities in the collection.
+          The API might not be able to determine this value,
+          in which case this property will not be present.
+      skipCount:
+        type: integer
+        format: int64
+        description: |
+          An integer describing how many entities exist in the collection before
+          those included in this list. If there was no **skipCount** parameter then the
+          default value is 0.
+      maxItems:
+        type: integer
+        format: int64
+        description: |
+          The value of the **maxItems** parameter used to generate this list.
+          If there was no **maxItems** parameter then the default value is 100.
+  ReindexScope:
+    type: object
+    description: |
+      What to reindex. Which fields are required depends on the request type; fields that belong to a
+      different type must be absent, otherwise the request is rejected with 400 INVALID_SCOPE.
+      * BY_IDS: fromId and toId
+      * BY_DATE: fromTime and toTime
+      * BY_FOLDER_NODE: folderNodeId
+    properties:
+      fromId:
+        type: integer
+        format: int64
+        minimum: 0
+        description: |
+          BY_IDS only. First node database ID (alf_node.id, also exposed as sys:node-dbid), inclusive.
+          This is NOT the node ID (UUID).
+      toId:
+        type: integer
+        format: int64
+        minimum: 0
+        description: |
+          BY_IDS only. Last node database ID, inclusive. Must be greater than or equal to fromId.
+          Use the same value as fromId to reindex a single node.
+      fromTime:
+        type: string
+        format: date-time
+        description: |
+          BY_DATE only. Start of the transaction commit time range, inclusive. ISO 8601 with an explicit
+          offset (e.g. 2026-11-01T00:00:00Z); values without an offset are rejected. Returned in UTC,
+          e.g. 2026-11-01T00:00:00.000Z.
+      toTime:
+        type: string
+        format: date-time
+        description: |
+          BY_DATE only. End of the transaction commit time range, inclusive. Must not be before fromTime.
+          Same format rules as fromTime. Returned in UTC, e.g. 2026-11-01T00:00:00.000Z.
+      folderNodeId:
+        type: string
+        maxLength: 36
+        description: |
+          BY_FOLDER_NODE only. Node ID of the folder; surrounding whitespace is trimmed. The folder itself
+          and all its descendants (primary children, recursively) are reindexed. The node must exist;
+          its type is not checked.
+  ReindexType:
+    type: string
+    description: |
+      The type of reindex request:
+      * BY_IDS: reindex nodes in a node database ID range
+      * BY_DATE: reindex nodes changed in a transaction commit time range
+      * BY_FOLDER_NODE: reindex a folder and all its descendants
+    enum:
+      - BY_IDS
+      - BY_DATE
+      - BY_FOLDER_NODE
+  ReindexRequestStatus:
+    type: string
+    description: |
+      The status of a reindex request:
+      * QUEUED: accepted and waiting; the only state that can be cancelled
+      * RUNNING: the reindexing job is running; progress counts update
+      * COMPLETED: final; metadata and path written and content transform requests sent. Content text reaches the
+        index later, asynchronously. Documents already updated by live indexing with a newer transaction are left
+        unchanged, so writeCount can be lower than readCount.
+      * FAILED: final; the job could not start or did not complete, see errorMessage and the service logs
+      * CANCELLED: final; cancelled while queued, never ran
+    enum:
+      - QUEUED
+      - RUNNING
+      - COMPLETED
+      - FAILED
+      - CANCELLED
+  ReindexRequestBodyCreate:
+    type: object
+    description: |
+      The object containing the reindex request to submit. Examples:
+      ```JSON
+      {
+        "type": "BY_IDS",
+        "scope": {
+          "fromId": 1042,
+          "toId": 1042
+        },
+        "requestedBy": "admin"
+      }
+      ```
+      ```JSON
+      {
+        "type": "BY_DATE",
+        "scope": {
+          "fromTime": "2026-11-01T00:00:00Z",
+          "toTime": "2026-11-01T23:59:59.999Z"
+        }
+      }
+      ```
+      ```JSON
+      {
+        "type": "BY_FOLDER_NODE",
+        "scope": {
+          "folderNodeId": "9497be8f-e858-44ec-9b48-42622dda68c9"
+        }
+      }
+      ```
+    required:
+      - type
+      - scope
+    properties:
+      type:
+        $ref: '#/definitions/ReindexType'
+      scope:
+        $ref: '#/definitions/ReindexScope'
+      requestedBy:
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: |
+          Optional. User name of the administrator on whose behalf the repository submits the request.
+          Stored and returned for traceability; not used for authorisation.
+  ReindexProgress:
+    type: object
+    description: Counts of the reindex step. Present once the job has started.
+    required:
+      - jobExecutionId
+      - readCount
+      - writeCount
+      - filterCount
+      - skipCount
+    properties:
+      jobExecutionId:
+        type: integer
+        format: int64
+        description: Job execution ID, for correlation with the service logs
+      readCount:
+        type: integer
+        format: int64
+        description: Nodes read from the database
+      writeCount:
+        type: integer
+        format: int64
+        description: Nodes written to the index
+      filterCount:
+        type: integer
+        format: int64
+        description: Nodes filtered out (e.g. not indexable)
+      skipCount:
+        type: integer
+        format: int64
+        description: Nodes skipped after errors
+  ReindexRequest:
+    type: object
+    description: |
+      Fields without a value are omitted. An example of a RUNNING request:
+      ```JSON
+      {
+        "id": "3f2c1a9e-7a41-4b8e-9d0c-6a1f0b2c9e11",
+        "type": "BY_FOLDER_NODE",
+        "status": "RUNNING",
+        "scope": {
+          "folderNodeId": "9497be8f-e858-44ec-9b48-42622dda68c9"
+        },
+        "createdAt": "2026-12-04T10:15:30.123Z",
+        "startedAt": "2026-12-04T10:15:30.200Z",
+        "progress": {
+          "jobExecutionId": 12,
+          "readCount": 400,
+          "writeCount": 398,
+          "filterCount": 2,
+          "skipCount": 0
+        }
+      }
+      ```
+      A QUEUED request:
+      ```JSON
+      {
+        "id": "a71b2c3d-0000-4000-8000-000000000001",
+        "type": "BY_IDS",
+        "status": "QUEUED",
+        "scope": {
+          "fromId": 1042,
+          "toId": 1042
+        },
+        "requestedBy": "admin",
+        "createdAt": "2026-12-04T10:15:30.123Z"
+      }
+      ```
+      A FAILED request:
+      ```JSON
+      {
+        "id": "8d1e2f3a-0000-4000-8000-000000000002",
+        "type": "BY_DATE",
+        "status": "FAILED",
+        "scope": {
+          "fromTime": "2026-11-01T00:00:00.000Z",
+          "toTime": "2026-11-01T23:59:59.999Z"
+        },
+        "createdAt": "2026-12-04T10:16:00.000Z",
+        "startedAt": "2026-12-04T10:16:00.100Z",
+        "finishedAt": "2026-12-04T10:16:05.000Z",
+        "progress": {
+          "jobExecutionId": 13,
+          "readCount": 100,
+          "writeCount": 0,
+          "filterCount": 0,
+          "skipCount": 0
+        },
+        "errorMessage": "Reindexing job failed (job execution 13). See service logs."
+      }
+      ```
+    required:
+      - id
+      - type
+      - status
+      - scope
+      - createdAt
+    properties:
+      id:
+        type: string
+        description: Request ID
+      type:
+        $ref: '#/definitions/ReindexType'
+      status:
+        $ref: '#/definitions/ReindexRequestStatus'
+      scope:
+        $ref: '#/definitions/ReindexScope'
+      requestedBy:
+        type: string
+        description: As submitted in the request, if it was given.
+      createdAt:
+        type: string
+        format: date-time
+      startedAt:
+        type: string
+        format: date-time
+      finishedAt:
+        type: string
+        format: date-time
+      progress:
+        $ref: '#/definitions/ReindexProgress'
+      errorMessage:
+        type: string
+        description: Only for FAILED. Generic message; details are in the service logs.
+  ReindexRequestEntry:
+    type: object
+    required:
+      - entry
+    properties:
+      entry:
+        $ref: '#/definitions/ReindexRequest'
+  ReindexRequestPaging:
+    type: object
+    description: |
+      Complete list of matching requests. Not paged: hasMoreItems is always false.
+    required:
+      - list
+    properties:
+      list:
+        type: object
+        required:
+          - pagination
+          - entries
+        properties:
+          pagination:
+            $ref: '#/definitions/Pagination'
+          entries:
+            type: array
+            items:
+              $ref: '#/definitions/ReindexRequestEntry'
