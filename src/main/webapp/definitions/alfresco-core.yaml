@@ -575,6 +575,15 @@ parameters:
     items:
       type: string
     collectionFormat: csv
+  cascadingDictIncludeEmptyParam:
+    name: includeEmpty
+    in: query
+    description: |
+      If **true**, cascading dictionaries that are registered but have no content yet are also returned.
+      They have no **version** and empty **levels**.
+    required: false
+    type: boolean
+    default: false
 paths:
   '/nodes/{nodeId}/comments':
     get:
@@ -9388,6 +9397,7 @@ paths:
       parameters:
         - $ref: '#/parameters/skipCountParam'
         - $ref: '#/parameters/maxItemsParam'
+        - $ref: '#/parameters/cascadingDictIncludeEmptyParam'
       responses:
         '200':
           description: Successful response
@@ -9532,6 +9542,7 @@ paths:
       parameters:
         - $ref: '#/parameters/cascadingDictAspectParam'
         - $ref: '#/parameters/cascadingDictIncludeParam'
+        - $ref: '#/parameters/cascadingDictIncludeEmptyParam'
       responses:
         '200':
           description: Successful response
@@ -12322,7 +12333,6 @@ definitions:
       - aspect
       - keyProperty
       - versionProperty
-      - version
       - levels
       - createdAt
       - modifiedAt
