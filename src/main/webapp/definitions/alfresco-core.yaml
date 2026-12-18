@@ -12254,7 +12254,6 @@ definitions:
       - aspect
       - keyProperty
       - versionProperty
-      - version
       - levels
       - createdAt
       - modifiedAt
